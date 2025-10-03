@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>페이닥터 급여 계산기 (절세효과 비교)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, Segoe UI, Roboto, 'Apple SD Gothic Neo','Noto Sans KR', sans-serif; background:#f3f4f6 }
+    .card { background:#fff; border:1px solid #e5e7eb; border-radius:1rem; }
+    .tnum { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+    .tone { background:#fff7ed } /* orange-50 */
+    .warn { background:#fee2e2 } /* red-100 */
+    .nowrap { white-space: nowrap; }
+    .scrollx { overflow-x:auto; }
+    .sticky-th th { position: sticky; top: 0; background:#f9fafb; z-index: 1; }
+  </style>
+</head>
+<body class="p-4 sm:p-6 flex items-center justify-center min-h-screen">
+
+  <main class="w-full max-w-[1280px] xl:max-w-[1400px] space-y-4">
+    <!-- 헤더 -->
+    <section class="card p-5 sm:p-7">
+      <div class="flex items-center justify-between gap-3">
+        <h1 class="text-2xl sm:text-[1.75rem] font-extrabold text-gray-900">페이닥터 급여 계산기</h1>
+        <div class="text-xs text-gray-500">2024 간이세액표/4대보험 상·하한 반영 · 모든 세목 10원 절사</div>
+      </div>
+    </section>
+
+    <!-- 컨트롤 패널 -->
+    <section class="card p-5 sm:p-7">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- 입력 기준 -->
+        <div>
+          <label class="block text-sm font-semibold text-gray-700 mb-1">입력 기준</label>
+          <div class="flex items-center gap-3">
+            <label class="flex items-center gap-2 text-sm">
+              <input type="radio" name="input_mode" value="net" checked>
+              <span>실수령(세후)</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="radio" name="input_mode" value="gross">
+              <span>지급총액(세전)</span>
+            </label>
+          </div>
+          <p class="text-[11px] text-gray-500 mt-1">실수령 입력 시 지급총액을 역산합니다.</p>
+        </div>
+
+        <!-- 대표자 세율구간 -->
+        <div>
+          <label class="block text-sm font-semibold text-gray-700 mb-1">대표자 세율구간 (연간, %)</label>
+          <div class="flex items-center gap-2">
+            <input id="owner_rate" type="text" inputmode="decimal"
+                   class="w-28 px-3 py-2 border rounded-lg text-right focus:ring-2 focus:ring-blue-500 tnum"
+                   placeholder="예: 35" value="35">
+            <span class="text-sm text-gray-500">%</span>
+          </div>
+          <div class="mt-2 flex items-center gap-3">
+            <label class="flex items-center gap-2 text-sm">
+              <input id="include_local_tax" type="checkbox" checked>
+              <span>지방세 10% 포함</span>
+            </label>
+          </div>
+          <p class="text-[11px] text-gray-500 mt-1">유효세율 = 입력세율 × (1 + 0.1 선택).</p>
+        </div>
+
+        <!-- 비용기준(퇴직금 포함 여부) -->
+        <div>
+          <label class="block text-sm font-semibold text-gray-700 mb-1">절세액 산정용 비용 범위</label>
+          <div class="flex items-center gap-4">
+            <label class="flex items-center gap-2 text-sm">
+              <input type="radio" name="expense_scope" value="excl" checked>
+              <span>퇴직금 제외</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm">
+              <input type="radio" name="expense_scope" value="incl">
+              <span>퇴직금 포함</span>
+            </label>
+          </div>
+          <p class="text-[11px] text-gray-500 mt-1">비용처리 금액 = 지급총액 + 4대보험(사업주) + (선택) 퇴직금.</p>
+        </div>
+      </div>
+
+      <!-- 행 추가/버튼 -->
+      <div class="mt-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div class="text-sm text-gray-600">실수령액 · 비과세액을 여러 구간으로 넣고 절세효과 변화를 비교하세요.</div>
+        <div class="flex gap-2">
+          <button id="add_row" class="px-3 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700">+ 행 추가</button>
+          <button id="reset_rows" class="px-3 py-2 text-sm bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300">초기화</button>
+          <button id="run_calc" class="px-3 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700">다중 계산</button>
+        </div>
+      </div>
+
+      <!-- 입력 행 -->
+      <div id="rows" class="mt-3 space-y-2"></div>
+
+      <!-- 경고 영역 -->
+      <div id="monotone_warn" class="hidden mt-3 p-3 rounded-lg border border-red-200 bg-red-50 text-sm text-red-800">
+        ⚠️ 실수령액이 증가했는데 <b>절세액</b>이 감소한 구간이 있습니다. 표에서 <span class="px-1 rounded bg-red-100 text-red-800">표시</span>된 행을 확인하세요.
+      </div>
+
+      <!-- 결과 표 -->
+      <div class="scrollx mt-4">
+        <table class="w-full text-sm border border-gray-200 rounded-lg overflow-hidden min-w-[1400px] sticky-th">
+          <thead class="bg-gray-50 text-gray-700">
+            <tr>
+              <th class="p-2 border-b text-center">#</th>
+              <th id="th_col_net"   class="p-2 border-b text-right whitespace-nowrap">실수령액</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap">비과세</th>
+              <th id="th_col_gross" class="p-2 border-b text-right whitespace-nowrap">지급총액</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap">4대보험(근로자)</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap">원천세(소득+지방)</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap">4대보험(사업주)</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap">퇴직금</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap">총부담(제외)</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap">총부담(포함)</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap">근로소득금액</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap tnum">세율구간</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap">결정세액</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap tone">대표자 유효세율</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap tone">절세액(추정)</th>
+              <th                    class="p-2 border-b text-right whitespace-nowrap tone">세후 순부담</th>
+            </tr>
+          </thead>
+          <tbody id="tbody" class="text-gray-800"></tbody>
+        </table>
+      </div>
+
+      <p id="table_status" class="text-[11px] text-gray-400 mt-2">세액표 준비 상태: 로딩 중…</p>
+    </section>
+
+    <!-- 하단 안내 -->
+    <section class="card p-4">
+      <div class="text-[12px] text-gray-500 leading-relaxed">
+        ※ 절세액(추정)은 대표자 세율구간 입력에 따른 <b>근사값</b>이며, 실제 연말정산/종합소득세 결과와 차이가 날 수 있습니다.  
+        ※ 비용처리 범위는 일반적 가정(지급총액+사업주 4대보험+선택적 퇴직금)을 기준으로 하였고, 업종·노무형태별 특약/정책에 따라 달라질 수 있습니다.
+      </div>
+    </section>
+  </main>
+
+  <script>
+    /* ========= 유틸 ========= */
+    const NF = new Intl.NumberFormat('ko-KR');
+    const fmt  = n => NF.format(Math.round(n)) + ' 원';
+    const fmtPct = n => `${(n).toFixed(0)} %`; // 숫자와 % 사이 한 칸
+    const trunc10 = v => Math.floor(v / 10) * 10;
+    const clamp = (x, lo, hi) => Math.min(Math.max(x, lo), hi);
+    const onlyNumber = v => parseFloat((v || '0').replace(/[^\d]/g, '')) || 0;
+    const bindComma = el => el.addEventListener('input', e => {
+      const d = e.target.value.replace(/[^\d.]/g, '');
+      if (e.target.getAttribute('inputmode') === 'decimal') { // owner rate
+        e.target.value = d;
+      } else {
+        e.target.value = d ? NF.format(+d) : '';
+      }
+    });
+
+    /* ========= 제도 파라미터 ========= */
+    const NP_MIN=400_000, NP_MAX=6_370_000;       // 국민연금 기준소득 상·하한
+    const HI_MIN=279_266, HI_MAX=127_056_982;     // 건강보험 보수월액 상·하한
+    const NP_RATE=0.0450, HI_RATE=0.03545, LTC_RATE=0.1295, EI_RATE=0.0090;
+    const NP_ER_RATE=0.0450, HI_ER_RATE=0.03545, LTC_ER_RATE=0.1295, EI_ER_RATE=0.0115, WCI_ER_RATE=0.0072;
+    const TAX_ZERO_THRESHOLD = 1_060_000;
+    const BASE10_1PERSON_RAW = 1_507_405;
+
+    const EARNED_DED_CAP = 20_000_000;
+    const BASIC_DEDUCTION = 1_500_000;
+
+    /* ========= 간이세액표 로딩 ========= */
+    let TAX_TABLE=[], tableReady=false;
+    async function loadTax(){
+      const get = async (path) => {
+        const r = await fetch(path, { cache:'no-store' });
+        if(!r.ok) throw new Error('HTTP '+r.status);
+        return r.json();
+      };
+      try{
+        try { TAX_TABLE = await get('./simplified_tax_table_2024_1person.v2.json'); }
+        catch { TAX_TABLE = await get('./simplified_tax_table_2024_1person.json'); }
+        TAX_TABLE.sort((a,b)=>a.min_won-b.min_won);
+        tableReady = true;
+        document.getElementById('table_status').textContent = '세액표 준비 상태: 로드 완료';
+      }catch(e){
+        document.getElementById('table_status').textContent = '세액표 로드 실패: '+e.message;
+      }
+    }
+    loadTax();
+
+    /* ========= 간이세액 함수/연간 누진 ========= */
+    const simplifiedTax = (amountExclNT)=>{
+      const lookup = (x)=>{
+        let lo=0, hi=TAX_TABLE.length-1;
+        while(lo<=hi){
+          const m=(lo+hi)>>1, row=TAX_TABLE[m];
+          if(x<row.min_won) hi=m-1;
+          else if(x>=row.max_won) lo=m+1;
+          else return { found:true, tax:+row.tax||0 };
+        }
+        return { found:false, tax:0 };
+      };
+      const r=lookup(amountExclNT);
+      if(r.found) return trunc10(r.tax);
+      const g=amountExclNT, b10=BASE10_1PERSON_RAW;
+      let t=b10;
+      if(g>10_000_000&&g<=14_000_000) t += 25_000 + 0.35*0.98*(g-10_000_000);
+      else if(g>14_000_000&&g<=28_000_000) t += 1_397_000 + 0.38*0.98*(g-14_000_000);
+      else if(g>28_000_000&&g<=30_000_000) t += 6_610_600 + 0.40*0.98*(g-28_000_000);
+      else if(g>30_000_000&&g<=45_000_000) t += 7_394_600 + 0.40*(g-30_000_000);
+      else if(g>45_000_000&&g<=87_000_000) t += 13_394_600 + 0.42*(g-45_000_000);
+      else if(g>87_000_000)               t += 31_034_600 + 0.45*(g-87_000_000);
+      return trunc10(t);
+    };
+
+    function incomeTaxProgressive(taxBase){
+      const tb = Math.max(0, Math.floor(taxBase));
+      let tax=0, rate=0;
+      if (tb <= 14_000_000){ rate=0.06; tax = tb * 0.06; }
+      else if (tb <= 50_000_000){ rate=0.15; tax = tb * 0.15 - 1_260_000; }
+      else if (tb <= 88_000_000){ rate=0.24; tax = tb * 0.24 - 5_760_000; }
+      else if (tb <= 150_000_000){ rate=0.35; tax = tb * 0.35 - 15_440_000; }
+      else if (tb <= 300_000_000){ rate=0.38; tax = tb * 0.38 - 19_940_000; }
+      else if (tb <= 500_000_000){ rate=0.40; tax = tb * 0.40 - 25_940_000; }
+      else if (tb <= 1_000_000_000){ rate=0.42; tax = tb * 0.42 - 35_940_000; }
+      else { rate=0.45; tax = tb * 0.45 - 65_940_000; }
+      return { tax: Math.floor(tax), topRate: rate };
+    }
+
+    function earnedIncomeDeduction(totalSalaryAnnual){
+      const x = totalSalaryAnnual;
+      let d=0;
+      if (x <= 5_000_000) d = x * 0.70;
+      else if (x <= 15_000_000) d = 3_500_000 + (x - 5_000_000) * 0.40;
+      else if (x <= 45_000_000) d = 7_500_000 + (x - 15_000_000) * 0.15;
+      else if (x <= 100_000_000) d = 12_000_000 + (x - 45_000_000) * 0.05;
+      else d = 14_750_000 + (x - 100_000_000) * 0.02;
+      return Math.min(Math.floor(d), EARNED_DED_CAP);
+    }
+
+    function earnedIncomeTaxCredit(annualSalary, computedIncomeTax){
+      let credit = (computedIncomeTax <= 1_300_000)
+        ? Math.floor(computedIncomeTax * 0.55)
+        : Math.floor(715_000 + (computedIncomeTax - 1_300_000) * 0.30);
+      let cap = 0;
+      if (annualSalary <= 33_000_000) cap = 740_000;
+      else if (annualSalary <= 70_000_000) cap = Math.max(660_000, 740_000 - (annualSalary - 33_000_000) * 0.008);
+      else if (annualSalary <= 120_000_000) cap = Math.max(500_000, 660_000 - (annualSalary - 70_000_000) * 0.5);
+      else cap = Math.max(200_000, 500_000 - (annualSalary - 120_000_000) * 0.5);
+      return Math.min(credit, Math.floor(cap));
+    }
+
+    /* ========= 기준 금액/공제 ========= */
+    function baseFromGross(gross, nonTax){
+      const baseIns = Math.max(gross - nonTax, 0);
+      const baseNP = clamp(Math.floor(baseIns/1000)*1000, NP_MIN, NP_MAX);
+      const baseHI = clamp(baseIns, HI_MIN, HI_MAX);
+      const baseEI = baseIns;
+      return { baseIns, baseNP, baseHI, baseEI, baseTax: baseIns };
+    }
+    function employeeDeductions(bases){
+      const np  = trunc10(bases.baseNP * NP_RATE);
+      const hi  = trunc10(bases.baseHI * HI_RATE);
+      const ltc = trunc10(hi * LTC_RATE);
+      const ei  = trunc10(bases.baseEI * EI_RATE);
+      const tax = bases.baseIns < TAX_ZERO_THRESHOLD ? 0 : simplifiedTax(bases.baseIns);
+      const ltax= bases.baseIns < TAX_ZERO_THRESHOLD ? 0 : trunc10(tax * 0.1);
+      const total = np + hi + ltc + ei + tax + ltax;
+      return { np, hi, ltc, ei, tax, ltax, total };
+    }
+    function employerDeductions(bases){
+      const np_er  = trunc10(bases.baseNP * NP_ER_RATE);
+      const hi_er  = trunc10(bases.baseHI * HI_ER_RATE);
+      const ltc_er = trunc10(hi_er * LTC_ER_RATE);
+      const ei_er  = trunc10(bases.baseEI * EI_ER_RATE);
+      const wci_er = trunc10(bases.baseEI * WCI_ER_RATE);
+      const er_total = np_er + hi_er + ltc_er + ei_er + wci_er;
+      return { np_er, hi_er, ltc_er, ei_er, wci_er, er_total };
+    }
+
+    /* ========= 월 계산 ========= */
+    function computeFromGross(gross, nonTax, knownNet=null){
+      if(gross<=0) return null;
+      const bases = baseFromGross(gross, nonTax);
+      const emp = employeeDeductions(bases);
+      const er  = employerDeductions(bases);
+      const net = (knownNet!=null) ? knownNet : Math.max(0, Math.round(gross - emp.total));
+
+      const social_total = (emp.np + emp.hi + emp.ltc + emp.ei) + er.er_total;
+      const withholding_total = emp.tax + emp.ltax;
+      const gratuity = Math.round(gross / 12);
+      const overhead_excl = social_total + withholding_total;
+      const overhead_incl = overhead_excl + gratuity;
+
+      const total_burden_excl = net + overhead_excl;
+      const total_burden_incl = net + overhead_incl;
+
+      return {
+        net, gross, total: emp.total,
+        social_total, withholding_total, gratuity,
+        total_burden_excl, total_burden_incl,
+        ...emp, ...er, ...bases, nonTax
+      };
+    }
+    function computeFromNet(netPay, nonTax){
+      if(!tableReady || netPay<=0) return null;
+      // 초기 근사: 근로자 부담 비율만을 이용해 역산 후 고정점 반복
+      const approxRate = NP_RATE + HI_RATE + (HI_RATE * LTC_RATE) + EI_RATE;
+      let gross = netPay / (1 - approxRate);
+      const TOL = 1, MAX_IT = 60;
+      for(let i=0;i<MAX_IT;i++){
+        const bases = baseFromGross(gross, nonTax);
+        const emp = employeeDeductions(bases);
+        const newGross = netPay + emp.total;
+        if (Math.abs(newGross - gross) < TOL) { gross = newGross; break; }
+        gross = newGross;
+      }
+      return computeFromGross(gross, nonTax, netPay);
+    }
+
+    /* ========= 행 UI ========= */
+    const rowsEl = document.getElementById('rows');
+    function makeRow(initialNet='', initialNT=''){
+      const div = document.createElement('div');
+      div.className = 'flex flex-col sm:flex-row gap-2';
+      div.innerHTML = `
+        <input type="text" inputmode="numeric" class="net-input w-full sm:w-64 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 tnum" placeholder="실수령액" value="${initialNet}">
+        <input type="text" inputmode="numeric" class="nt-input w-full sm:w-64 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 tnum" placeholder="비과세 합계(없으면 0)" value="${initialNT}">
+        <button type="button" class="del px-3 py-2 text-sm rounded-lg border hover:bg-gray-100">삭제</button>
+      `;
+      rowsEl.appendChild(div);
+      const netEl = div.querySelector('.net-input');
+      const ntEl  = div.querySelector('.nt-input');
+      bindComma(netEl); bindComma(ntEl);
+      div.querySelector('.del').addEventListener('click', ()=>div.remove());
+    }
+
+    function resetRows(){
+      rowsEl.innerHTML = '';
+      makeRow(); makeRow(); // 기본 2행
+      syncPlaceholders();
+    }
+
+    function syncPlaceholders(){
+      const mode = document.querySelector('input[name="input_mode"]:checked').value;
+      const ph = (mode==='net' ? '실수령액' : '지급총액');
+      document.querySelectorAll('.net-input').forEach(el=>el.setAttribute('placeholder', ph));
+      document.getElementById('th_col_net').textContent   = '실수령액';
+      document.getElementById('th_col_gross').textContent = '지급총액';
+    }
+
+    /* ========= 절세액/순부담 ========= */
+    function calcOwnerEffectiveRate(){
+      const base = parseFloat((document.getElementById('owner_rate').value || '0').replace(/[^\d.]/g,'')) || 0;
+      const includeLocal = document.getElementById('include_local_tax').checked;
+      const eff = base / 100 * (includeLocal ? 1.1 : 1.0);
+      return { basePct: base, eff };
+    }
+    function expenseScope(){
+      return document.querySelector('input[name="expense_scope"]:checked').value; // 'excl' | 'incl'
+    }
+    function ownerTaxSaving(res, scope, effRate){
+      // 비용처리 금액: 지급총액 + 4대보험(사업주) + (선택) 퇴직금
+      const base = res.gross + res.er_total + (scope==='incl' ? res.gratuity : 0);
+      const saving = base * effRate;
+      // 세후 순부담 = 총부담(범위 동일 기준) - 절세액
+      const totalBurden = (scope==='incl') ? res.total_burden_incl : res.total_burden_excl;
+      const netBurden = totalBurden - saving;
+      return { baseExpense: base, saving, netBurden, totalBurden };
+    }
+
+    /* ========= 다중 계산 ========= */
+    const tbody = document.getElementById('tbody');
+    function runCalc(){
+      if(!tableReady){
+        document.getElementById('table_status').textContent = '세액표가 아직 준비되지 않았습니다.';
+        return;
+      }
+      tbody.innerHTML = '';
+      document.getElementById('monotone_warn').classList.add('hidden');
+
+      const mode = document.querySelector('input[name="input_mode"]:checked').value;
+      const scope= expenseScope();
+      const { basePct, eff } = calcOwnerEffectiveRate();
+
+      // 입력 수집
+      const inputs = Array.from(rowsEl.children).map(div=>{
+        const a = onlyNumber(div.querySelector('.net-input')?.value||'0');
+        const b = onlyNumber(div.querySelector('.nt-input')?.value||'0');
+        return { primary:a, nontax:b };
+      }).filter(x=>x.primary>0);
+
+      if(!inputs.length){
+        const tr=document.createElement('tr');
+        tr.innerHTML = `<td colspan="16" class="p-3 text-center text-gray-500">유효한 입력이 없습니다.</td>`;
+        tbody.appendChild(tr);
+        return;
+      }
+
+      // 실수령액 기준으로 정렬(오름차순) → 단조성 체크에 사용
+      const calcRows = inputs.map((inp, idx)=>{
+        const res = (mode==='net') ? computeFromNet(inp.primary, inp.nontax) : computeFromGross(inp.primary, inp.nontax);
+        return { idx: idx+1, inp, res };
+      }).filter(x=>!!x.res).sort((a,b)=>a.res.net - b.res.net);
+
+      // 절세액 단조성 체크
+      let prevSaving = -Infinity, hasDrop = false;
+
+      calcRows.forEach((row, i)=>{
+        const r = row.res;
+        // 연간 지표
+        const annualSalary = Math.max(0, Math.round((r.gross - r.nonTax) * 12));
+        const earnedDed = earnedIncomeDeduction(annualSalary);
+        const earnedIncomeAmt = Math.max(0, annualSalary - earnedDed);
+        const taxBase = Math.max(0, earnedIncomeAmt - BASIC_DEDUCTION);
+        const { topRate, tax: computedIncomeTax } = incomeTaxProgressive(taxBase);
+        const eitc = earnedIncomeTaxCredit(annualSalary, computedIncomeTax);
+        const stdCredit = 130_000;
+        const finalIncomeTax = Math.max(0, computedIncomeTax - eitc - stdCredit);
+
+        // 대표자 절세/순부담
+        const { saving, netBurden } = ownerTaxSaving(r, scope, eff);
+
+        // 단조성 플래그
+        let warn = false;
+        if (i>0 && saving < prevSaving - 1) { warn = true; hasDrop = true; }
+        prevSaving = saving;
+
+        const tr = document.createElement('tr');
+        tr.className = 'border-t';
+        if (warn) tr.classList.add('warn');
+
+        tr.innerHTML = `
+          <td class="p-2 text-center">${row.idx}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(r.net)}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(r.nonTax)}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(r.gross)}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(r.np + r.hi + r.ltc + r.ei)}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(r.tax + r.ltax)}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(r.er_total)}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(r.gratuity)}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(r.total_burden_excl)}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(r.total_burden_incl)}</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(earnedIncomeAmt)}</td>
+          <td class="p-2 whitespace-nowrap text-right tnum">${(topRate*100).toFixed(0)} %</td>
+          <td class="p-2 whitespace-nowrap text-right">${fmt(finalIncomeTax)}</td>
+          <td class="p-2 whitespace-nowrap text-right tone tnum">${fmtPct(basePct)}</td>
+          <td class="p-2 whitespace-nowrap text-right tone">${fmt(saving)}</td>
+          <td class="p-2 whitespace-nowrap text-right tone">${fmt(netBurden)}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      if (hasDrop){
+        document.getElementById('monotone_warn').classList.remove('hidden');
+      }
+    }
+
+    /* ========= 이벤트 바인딩 ========= */
+    document.getElementById('add_row').addEventListener('click', ()=>makeRow());
+    document.getElementById('reset_rows').addEventListener('click', resetRows);
+    document.getElementById('run_calc').addEventListener('click', runCalc);
+    document.querySelectorAll('input[name="input_mode"]').forEach(r=>r.addEventListener('change', syncPlaceholders));
+
+    // 대표자 세율/옵션 변경 시 즉시 재계산(표가 있을 때)
+    ['owner_rate','include_local_tax'].forEach(id=>{
+      document.getElementById(id).addEventListener('input', ()=>{ if (tbody.children.length) runCalc(); });
+      document.getElementById(id).addEventListener('change', ()=>{ if (tbody.children.length) runCalc(); });
+    });
+    document.querySelectorAll('input[name="expense_scope"]').forEach(r=>r.addEventListener('change', ()=>{ if (tbody.children.length) runCalc(); }));
+
+    // 초기 준비
+    resetRows();
+    // owner_rate 포맷
+    bindComma(document.getElementById('owner_rate'));
+  </script>
+</body>
+</html>
